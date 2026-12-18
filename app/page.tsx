@@ -96,7 +96,7 @@ export default function Home() {
     [fav, star] = useState<number[]>([]),
     [rules, save] = useState<Rule[]>([]),
     [only, setOnly] = useState(false),
-    [panel, show] = useState(""),
+    [panel, setPanel] = useState(""),
     [id, pick] = useState(0),
     [expanded, toggle] = useState(false),
     [values, calc] = useState([4850, 8900, 10000, 12.5, 20, 0]),
@@ -107,20 +107,48 @@ export default function Home() {
     [admin, stats] = useState<number | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    lang(localStorage.lang === "ro");
-    star(JSON.parse(localStorage.fav || "[]"));
-    save(JSON.parse(localStorage.rules || "[]"));
-    const sub = db?.auth.onAuthStateChange((_, s) => login(s?.user.id || ""));
-    return () => sub?.data.subscription.unsubscribe();
+    queueMicrotask(() => {
+      lang(localStorage.lang === "ro");
+      star(JSON.parse(localStorage.fav || "[]"));
+      save(JSON.parse(localStorage.rules || "[]"));
+    });
+    let revision = 0;
+    const sub = db?.auth.onAuthStateChange((_, s) => {
+      login(s?.user.id || "");
+      const current = ++revision;
+      plan(false);
+      stats(null);
+      if (s)
+        void fetch("/api/service", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + s.access_token },
+          body: JSON.stringify({ action: "profile" }),
+        })
+          .then((res) => (res.ok ? res.json() : null))
+          .then((p) => {
+            if (p && revision === current) {
+              plan(p.pro);
+              stats(p.admin);
+            }
+          })
+          .catch(() => console.warn("Profile unavailable"));
+    });
+    return () => {
+      revision++;
+      sub?.data.subscription.unsubscribe();
+    };
   }, []);
   useEffect(() => {
     document.documentElement.lang = ro ? "ro" : "en";
   }, [ro]);
   useEffect(() => {
-    note("");
     if (panel) dialog.current?.showModal();
     else dialog.current?.close();
   }, [panel]);
+  function show(next: string) {
+    note("");
+    setPanel(next);
+  }
   async function service(action: string, data = {}) {
     const token = (await db?.auth.getSession())?.data.session?.access_token;
     if (!token) {
@@ -143,23 +171,6 @@ export default function Home() {
     }
     return res.json();
   }
-  useEffect(() => {
-    if (!user) {
-      plan(false);
-      stats(null);
-      return;
-    }
-    let active = true;
-    service("profile").then((p) => {
-      if (active && p) {
-        plan(p.pro);
-        stats(p.admin);
-      }
-    });
-    return () => {
-      active = false;
-    };
-  }, [user]);
   function open(i: number, p = "details") {
     pick(i);
     calc([cars[i].bid, cars[i].value, 10000, 12.5, 20, 0]);
